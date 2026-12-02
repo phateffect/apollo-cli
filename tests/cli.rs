@@ -553,7 +553,16 @@ async fn app_lists_namespaces_and_reads_one_by_its_full_name() {
         ))
         .and(header("cookie", "JSESSIONID=cli-session-token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(namespace_body("old")))
-        .expect(5)
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/apps/sample-app/envs/DEV/clusters/default/namespaces/jkws.json",
+        ))
+        .and(header("cookie", "JSESSIONID=cli-session-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&namespace_body("old")[1]))
+        .expect(3)
         .mount(&server)
         .await;
 
@@ -628,6 +637,41 @@ async fn app_lists_namespaces_and_reads_one_by_its_full_name() {
     server.verify().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_namespace_reports_not_found_without_listing_the_cluster() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+
+    for (name, response) in [
+        ("missing", ResponseTemplate::new(404)),
+        ("empty-response", ResponseTemplate::new(200)),
+        (
+            "null-response",
+            ResponseTemplate::new(200).set_body_json(Value::Null),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/apps/sample-app/envs/DEV/clusters/default/namespaces/{name}"
+            )))
+            .respond_with(response)
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        apollo(config_dir.path())
+            .args(["app", "sample-app", "DEV", "default", name, "--json"])
+            .assert()
+            .failure()
+            .stdout("")
+            .stderr(format!("apollo: namespace `{name}` was not found\n"));
+    }
+
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    server.verify().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn namespace_json_output_falls_back_to_raw_content_for_non_object_json() {
     let server = MockServer::start().await;
@@ -646,17 +690,17 @@ async fn namespace_json_output_falls_back_to_raw_content_for_non_object_json() {
         }));
     Mock::given(method("GET"))
         .and(path(
-            "/apps/sample-app/envs/DEV/clusters/default/namespaces",
+            "/apps/sample-app/envs/DEV/clusters/default/namespaces/jkws.json",
         ))
         .respond_with(SequenceResponder {
             responses: Mutex::new(VecDeque::from([
                 ResponseTemplate::new(200)
-                    .set_body_json(namespace_body_with_json_content("[1, 2]")),
+                    .set_body_json(&namespace_body_with_json_content("[1, 2]")[1]),
                 ResponseTemplate::new(200)
-                    .set_body_json(namespace_body_with_json_content("{not json")),
+                    .set_body_json(&namespace_body_with_json_content("{not json")[1]),
                 ResponseTemplate::new(200)
-                    .set_body_json(namespace_body_with_json_content("{not json")),
-                ResponseTemplate::new(200).set_body_json(without_content_item),
+                    .set_body_json(&namespace_body_with_json_content("{not json")[1]),
+                ResponseTemplate::new(200).set_body_json(&without_content_item[1]),
             ])),
         })
         .expect(4)
@@ -717,9 +761,9 @@ async fn properties_namespace_uses_sorted_minijinja_lines() {
     configure(config_dir.path(), &server.uri());
     Mock::given(method("GET"))
         .and(path(
-            "/apps/sample-app/envs/DEV/clusters/default/namespaces",
+            "/apps/sample-app/envs/DEV/clusters/default/namespaces/application",
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "baseInfo": {
                 "id": 8588,
                 "namespaceName": "application",
@@ -746,7 +790,7 @@ async fn properties_namespace_uses_sorted_minijinja_lines() {
             ],
             "format": "properties",
             "isConfigHidden": false
-        }])))
+        })))
         .expect(3)
         .mount(&server)
         .await;
@@ -814,9 +858,9 @@ async fn other_namespace_formats_keep_the_table_output() {
     body[0]["format"] = json!("yaml");
     Mock::given(method("GET"))
         .and(path(
-            "/apps/sample-app/envs/DEV/clusters/default/namespaces",
+            "/apps/sample-app/envs/DEV/clusters/default/namespaces/application",
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&body[0]))
         .expect(3)
         .mount(&server)
         .await;
@@ -884,9 +928,9 @@ async fn namespace_json_output_reports_an_empty_format_when_the_server_omits_it(
     body[0].as_object_mut().unwrap().remove("format");
     Mock::given(method("GET"))
         .and(path(
-            "/apps/sample-app/envs/DEV/clusters/default/namespaces",
+            "/apps/sample-app/envs/DEV/clusters/default/namespaces/application",
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&body[0]))
         .expect(2)
         .mount(&server)
         .await;
@@ -1505,12 +1549,12 @@ async fn deleted_items_are_not_rendered() {
     let server = MockServer::start().await;
     let config_dir = TempDir::new().unwrap();
     configure(config_dir.path(), &server.uri());
-    let namespace_path = "/apps/sample-app/envs/DEV/clusters/default/namespaces";
+    let namespace_path = "/apps/sample-app/envs/DEV/clusters/default/namespaces/application";
     let mut body = namespace_body("old");
     body[0]["items"][0]["isDeleted"] = json!(true);
     Mock::given(method("GET"))
         .and(path(namespace_path))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&body[0]))
         .expect(1)
         .mount(&server)
         .await;

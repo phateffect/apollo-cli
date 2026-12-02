@@ -345,14 +345,13 @@ async fn list_items(
     env: &str,
     cluster: &str,
 ) -> Result<()> {
-    let namespaces = client.namespaces(&arguments.app_id, env, cluster).await?;
-    let namespace = namespaces
-        .iter()
-        .find(|candidate| candidate.base_info.namespace_name == namespace)
+    let namespace = client
+        .namespace(&arguments.app_id, env, cluster, namespace)
+        .await?
         .with_context(|| format!("namespace `{namespace}` was not found"))?;
     let format = namespace.format.as_deref().unwrap_or_default();
     if arguments.json {
-        let (content, raw_content) = match crate::render::namespace_content_value(namespace)? {
+        let (content, raw_content) = match crate::render::namespace_content_value(&namespace)? {
             crate::render::NamespaceContent::Object(value) => (Some(value), None),
             crate::render::NamespaceContent::Text(text) => (None, Some(text)),
         };
@@ -372,7 +371,7 @@ async fn list_items(
         cluster,
         namespace: &namespace.base_info.namespace_name,
         format: format.to_owned(),
-        content: crate::render::namespace_content(namespace)?,
+        content: crate::render::namespace_content(&namespace)?,
     };
     if arguments.meta {
         output::namespace(&view)
