@@ -1,12 +1,12 @@
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::cli::{AppArgs, Cli, Command, KeyValue, LoginArgs, SearchArgs};
+use crate::cli::{ApiArgs, AppArgs, Cli, Command, KeyValue, LoginArgs, SearchArgs};
 use crate::client::ApolloClient;
 use crate::config::{Config, ConfigStore};
 use crate::error::ApolloError;
@@ -19,6 +19,7 @@ pub async fn execute(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Login(arguments) => login(arguments).await,
         Command::Status(arguments) => status(arguments.json).await,
+        Command::Api(arguments) => api(arguments).await,
         Command::Search(arguments) => search(arguments).await,
         Command::App(arguments) => app(*arguments).await,
         Command::Direct(arguments) => direct(arguments).await,
@@ -27,6 +28,34 @@ pub async fn execute(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+async fn api(arguments: ApiArgs) -> Result<()> {
+    let client = configured_client()?;
+    let body = match arguments.input.as_deref() {
+        Some(path) if path.as_os_str() == "-" => {
+            let mut bytes = Vec::new();
+            io::stdin().read_to_end(&mut bytes)?;
+            Some(bytes)
+        }
+        Some(path) => Some(
+            fs::read(path)
+                .with_context(|| format!("could not read request body from {}", path.display()))?,
+        ),
+        None => None,
+    };
+    let method = match arguments.method {
+        Some(method) => method.parse()?,
+        None if body.is_some() => reqwest::Method::POST,
+        None => reqwest::Method::GET,
+    };
+    let response = client.api(method, &arguments.endpoint, body).await?;
+    let status = response.status();
+    io::stdout().write_all(&response.bytes().await?)?;
+    if !status.is_success() {
+        bail!("Apollo API returned HTTP {status}");
+    }
+    Ok(())
 }
 
 async fn direct(arguments: Vec<OsString>) -> Result<()> {
@@ -218,10 +247,13 @@ async fn status(json: bool) -> Result<()> {
 }
 
 async fn search(arguments: SearchArgs) -> Result<()> {
-    let apps = configured_client()?
+    let mut apps = configured_client()?
         .list_apps(arguments.query.as_deref())
         .await?;
     if arguments.json {
+        for app in &mut apps {
+            app.extra.remove("id");
+        }
         output::json(&apps)
     } else {
         output::apps(&apps)

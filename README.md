@@ -46,6 +46,18 @@ apollo status --json
 
 `status` 显示配置的 URL、登录状态和当前用户名。需要程序化处理时使用 `--json`。
 
+## 直接调用 Portal API
+
+`apollo api` 复用 `apollo login` 保存的会话，适合脚本或 Agent 调用。路径相对于配置的 Portal URL。如果 Portal 部署在 `/apollo` 下，请求会保留这个前缀。
+
+```sh
+apollo api '/apps?page=0&size=20'
+apollo api -X PUT /your/endpoint --input payload.json
+apollo api /your/endpoint --input - < payload.json
+```
+
+默认使用 GET，提供 `--input` 时默认使用 POST。响应正文原样写到 stdout。HTTP 非 2xx 时仍输出正文，状态写到 stderr，并以非零状态退出。CLI 只向已配置的 Portal 发送请求，且禁用自动重定向。写入请求会直接发送，不会交互确认。
+
 ## 搜索 app
 
 ```sh

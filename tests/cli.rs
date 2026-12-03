@@ -49,13 +49,62 @@ fn assert_success(output: &Output) {
     assert!(output.status.success(), "stderr: {}", stderr(output));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn api_reuses_portal_session_and_preserves_raw_http_response() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &format!("{}/portal", server.uri()));
+
+    Mock::given(method("GET"))
+        .and(path("/portal/apps"))
+        .and(query_param("query", "hello world"))
+        .and(header("cookie", "JSESSIONID=cli-session-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("[ ]"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    apollo(config_dir.path())
+        .args(["api", "/apps?query=hello%20world"])
+        .assert()
+        .success()
+        .stdout("[ ]");
+
+    Mock::given(method("PUT"))
+        .and(path("/portal/apps"))
+        .and(header("cookie", "JSESSIONID=cli-session-token"))
+        .and(header("content-type", "application/json"))
+        .and(body_json(json!({"name": "app"})))
+        .respond_with(ResponseTemplate::new(422).set_body_string("invalid app"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    apollo(config_dir.path())
+        .args(["api", "apps", "-X", "PUT", "--input", "-"])
+        .write_stdin(br#"{"name":"app"}"#.as_slice())
+        .assert()
+        .failure()
+        .stdout("invalid app")
+        .stderr("apollo: Apollo API returned HTTP 422 Unprocessable Entity\n");
+
+    for endpoint in ["https://example.com/apps", "//example.com/apps", "../apps"] {
+        apollo(config_dir.path())
+            .args(["api", endpoint])
+            .assert()
+            .failure()
+            .stdout("");
+    }
+    server.verify().await;
+}
+
 fn app_values(prefix: &str, start: usize, count: usize) -> Vec<Value> {
     (start..start + count)
         .map(|index| {
             json!({
                 "appId": format!("{prefix}-{index}"),
+                "id": index + 1000,
                 "name": format!("App {index}"),
                 "ownerName": "owner",
+                "dataChangeLastModifiedBy": "editor",
                 "orgId": "org",
                 "orgName": "Organization"
             })
@@ -468,8 +517,10 @@ async fn app_list_paginates_empty_and_keyword_queries() {
     let all_apps: Value = serde_json::from_slice(&all.stdout).unwrap();
     assert_eq!(all_apps.as_array().unwrap().len(), 21);
     assert_eq!(all_apps[0]["appId"], "all-0");
+    assert!(all_apps[0].get("id").is_none());
     assert_eq!(all_apps[20]["appId"], "all-20");
     assert_eq!(all_apps[0]["ownerName"], "owner");
+    assert_eq!(all_apps[0]["dataChangeLastModifiedBy"], "editor");
 
     let matches = apollo(config_dir.path())
         .args(["search", "mixer"])
@@ -479,7 +530,8 @@ async fn app_list_paginates_empty_and_keyword_queries() {
     assert!(stdout(&matches).starts_with("---\napps:\n - appId: match-0\n   name: App 0\n"));
     assert!(stdout(&matches).contains(" - appId: match-20\n   name: App 20\n"));
     assert!(stdout(&matches).ends_with("---\n"));
-    assert_eq!(stdout(&matches).lines().count(), 45);
+    assert!(stdout(&matches).contains("   owner: \"owner\"\n   last_modified_by: \"editor\"\n"));
+    assert_eq!(stdout(&matches).lines().count(), 87);
     server.verify().await;
 }
 
