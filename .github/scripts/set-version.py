@@ -21,7 +21,11 @@ def main() -> None:
     if len(sys.argv) != 2 or not re.fullmatch(VERSION_RE, sys.argv[1]):
         raise SystemExit("usage: set-version.py YYYY.MM.DD[-N]")
 
-    version = sys.argv[1]
+    date, separator, revision = sys.argv[1].partition("-")
+    # Cargo requires SemVer components without leading zeros.
+    version = ".".join(str(int(component)) for component in date.split("."))
+    if separator:
+        version += f"-{int(revision)}"
     update_package_version(Path("Cargo.toml"), version)
     update_package_version(Path("Cargo.lock"), version)
 
