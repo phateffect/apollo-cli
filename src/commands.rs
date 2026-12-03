@@ -247,10 +247,13 @@ async fn status(json: bool) -> Result<()> {
 }
 
 async fn search(arguments: SearchArgs) -> Result<()> {
-    let apps = configured_client()?
+    let mut apps = configured_client()?
         .list_apps(arguments.query.as_deref())
         .await?;
     if arguments.json {
+        for app in &mut apps {
+            app.extra.remove("id");
+        }
         output::json(&apps)
     } else {
         output::apps(&apps)

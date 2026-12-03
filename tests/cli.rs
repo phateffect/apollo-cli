@@ -101,8 +101,10 @@ fn app_values(prefix: &str, start: usize, count: usize) -> Vec<Value> {
         .map(|index| {
             json!({
                 "appId": format!("{prefix}-{index}"),
+                "id": index + 1000,
                 "name": format!("App {index}"),
                 "ownerName": "owner",
+                "dataChangeLastModifiedBy": "editor",
                 "orgId": "org",
                 "orgName": "Organization"
             })
@@ -515,8 +517,10 @@ async fn app_list_paginates_empty_and_keyword_queries() {
     let all_apps: Value = serde_json::from_slice(&all.stdout).unwrap();
     assert_eq!(all_apps.as_array().unwrap().len(), 21);
     assert_eq!(all_apps[0]["appId"], "all-0");
+    assert!(all_apps[0].get("id").is_none());
     assert_eq!(all_apps[20]["appId"], "all-20");
     assert_eq!(all_apps[0]["ownerName"], "owner");
+    assert_eq!(all_apps[0]["dataChangeLastModifiedBy"], "editor");
 
     let matches = apollo(config_dir.path())
         .args(["search", "mixer"])
@@ -526,7 +530,8 @@ async fn app_list_paginates_empty_and_keyword_queries() {
     assert!(stdout(&matches).starts_with("---\napps:\n - appId: match-0\n   name: App 0\n"));
     assert!(stdout(&matches).contains(" - appId: match-20\n   name: App 20\n"));
     assert!(stdout(&matches).ends_with("---\n"));
-    assert_eq!(stdout(&matches).lines().count(), 45);
+    assert!(stdout(&matches).contains("   owner: \"owner\"\n   last_modified_by: \"editor\"\n"));
+    assert_eq!(stdout(&matches).lines().count(), 87);
     server.verify().await;
 }
 

@@ -14,6 +14,8 @@ const SEARCH_TEMPLATE: &str = concat!(
     "{% for app in data %}",
     " - appId: {{ app.appId }}\n",
     "   name: {{ app.name }}\n",
+    "   owner: {{ app.ownerName|default(none)|tojson }}\n",
+    "   last_modified_by: {{ app.dataChangeLastModifiedBy|default(none)|tojson }}\n",
     "{% endfor %}",
     "---",
 );
