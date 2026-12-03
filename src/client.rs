@@ -256,6 +256,53 @@ impl ApolloClient {
         .await
     }
 
+    pub async fn namespace(
+        &self,
+        app_id: &str,
+        env: &str,
+        cluster: &str,
+        name: &str,
+    ) -> Result<Option<Namespace>> {
+        let url = self.endpoint(&[
+            "apps",
+            app_id,
+            "envs",
+            env,
+            "clusters",
+            cluster,
+            "namespaces",
+            name,
+        ])?;
+        let response = match self
+            .send_checked(self.http.get(url), "read namespace")
+            .await
+        {
+            Ok(response) => response,
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<ApolloError>(),
+                    Some(ApolloError::Http {
+                        status: StatusCode::NOT_FOUND,
+                        ..
+                    })
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let body = response
+            .bytes()
+            .await
+            .context("could not read namespace response")?;
+        if body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
+        serde_json::from_slice(&body).map_err(|error| {
+            ApolloError::InvalidResponse(format!("read namespace: {error}")).into()
+        })
+    }
+
     pub async fn update_item(
         &self,
         app_id: &str,
