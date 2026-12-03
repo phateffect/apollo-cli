@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use reqwest::header::{ACCEPT, COOKIE, HeaderMap, HeaderValue, LOCATION, SET_COOKIE};
-use reqwest::{RequestBuilder, Response, StatusCode};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, COOKIE, HeaderMap, HeaderValue, LOCATION, SET_COOKIE};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -77,6 +77,39 @@ impl ApolloClient {
 
     pub fn base_url_string(&self) -> String {
         self.base_url.as_str().trim_end_matches('/').to_owned()
+    }
+
+    pub async fn api(
+        &self,
+        method: Method,
+        endpoint: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<Response> {
+        let (path, query) = endpoint
+            .split_once('?')
+            .map_or((endpoint, None), |(path, query)| (path, Some(query)));
+        let relative_path = path.strip_prefix('/').unwrap_or(path);
+        if relative_path.starts_with('/') || path.contains([':', '\\']) || endpoint.contains('#') {
+            bail!("API endpoint must be a path relative to the configured Apollo Portal");
+        }
+
+        let mut url = self.base_url.clone();
+        let portal_prefix = format!("{}/", url.path().trim_end_matches('/'));
+        url.set_path(&format!("{portal_prefix}{relative_path}"));
+        if !url.path().starts_with(&portal_prefix) {
+            bail!("API endpoint must stay within the configured Apollo Portal path");
+        }
+        url.set_query(query);
+
+        let mut request = self.http.request(method, url);
+        if let Some(body) = body {
+            request = request.header(CONTENT_TYPE, "application/json").body(body);
+        }
+        request
+            .send()
+            .await
+            .map_err(|error| error.without_url())
+            .context("Apollo API request failed")
     }
 
     pub async fn signin(&self, username: &str, password: &str) -> Result<Session> {

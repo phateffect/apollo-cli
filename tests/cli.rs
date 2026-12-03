@@ -49,6 +49,53 @@ fn assert_success(output: &Output) {
     assert!(output.status.success(), "stderr: {}", stderr(output));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn api_reuses_portal_session_and_preserves_raw_http_response() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &format!("{}/portal", server.uri()));
+
+    Mock::given(method("GET"))
+        .and(path("/portal/apps"))
+        .and(query_param("query", "hello world"))
+        .and(header("cookie", "JSESSIONID=cli-session-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("[ ]"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    apollo(config_dir.path())
+        .args(["api", "/apps?query=hello%20world"])
+        .assert()
+        .success()
+        .stdout("[ ]");
+
+    Mock::given(method("PUT"))
+        .and(path("/portal/apps"))
+        .and(header("cookie", "JSESSIONID=cli-session-token"))
+        .and(header("content-type", "application/json"))
+        .and(body_json(json!({"name": "app"})))
+        .respond_with(ResponseTemplate::new(422).set_body_string("invalid app"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    apollo(config_dir.path())
+        .args(["api", "apps", "-X", "PUT", "--input", "-"])
+        .write_stdin(br#"{"name":"app"}"#.as_slice())
+        .assert()
+        .failure()
+        .stdout("invalid app")
+        .stderr("apollo: Apollo API returned HTTP 422 Unprocessable Entity\n");
+
+    for endpoint in ["https://example.com/apps", "//example.com/apps", "../apps"] {
+        apollo(config_dir.path())
+            .args(["api", endpoint])
+            .assert()
+            .failure()
+            .stdout("");
+    }
+    server.verify().await;
+}
+
 fn app_values(prefix: &str, start: usize, count: usize) -> Vec<Value> {
     (start..start + count)
         .map(|index| {

@@ -21,6 +21,8 @@ pub enum Command {
     Login(LoginArgs),
     #[command(about = "Show the configured URL and login state")]
     Status(OutputArgs),
+    #[command(about = "Send an authenticated request to the configured Apollo Portal")]
+    Api(ApiArgs),
     #[command(about = "Search apps and retrieve every result page")]
     Search(SearchArgs),
     #[command(about = "Inspect an app's environments, namespaces, and configuration items")]
@@ -43,6 +45,23 @@ pub struct LoginArgs {
 pub struct OutputArgs {
     #[arg(long, help = "Print machine-readable JSON")]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ApiArgs {
+    #[arg(
+        value_name = "ENDPOINT",
+        help = "Portal-relative path, optionally with a query string"
+    )]
+    pub endpoint: String,
+    #[arg(short = 'X', long, value_parser = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"], help = "HTTP method (defaults to GET, or POST with --input)")]
+    pub method: Option<String>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Read the JSON request body from FILE or stdin (-)"
+    )]
+    pub input: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
