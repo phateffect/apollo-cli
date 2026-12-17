@@ -1555,6 +1555,248 @@ async fn namespace_update_rejects_other_formats() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn empty_json_namespace_reads_as_empty_and_can_be_filled() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+    let namespace_path = "/apps/sample-app/envs/DEV/clusters/default/namespaces";
+    let mut empty = namespace_body("old");
+    empty[1]["items"] = json!([]);
+    let formatted = "{\n  \"X\": \"Y\"\n}";
+    let filled = namespace_body_with_json_content(formatted);
+
+    // Reads go to the namespace detail endpoint; `--update` lists the cluster's namespaces
+    // before writing and again for the read-back.
+    Mock::given(method("GET"))
+        .and(path(format!("{namespace_path}/jkws.json")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&empty[1]))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(namespace_path))
+        .respond_with(SequenceResponder {
+            responses: Mutex::new(VecDeque::from([
+                ResponseTemplate::new(200).set_body_json(&empty),
+                ResponseTemplate::new(200).set_body_json(&filled),
+            ])),
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{namespace_path}/jkws.json/items")))
+        .and(body_json(json!({
+            "configText": formatted,
+            "namespaceId": 8589,
+            "format": "json"
+        })))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // A JSON namespace that never had an item stores no content yet, so it reads as empty
+    // instead of failing.
+    let raw = apollo(config_dir.path())
+        .args(["app", "sample-app", "DEV", "default", "jkws.json"])
+        .output()
+        .unwrap();
+    assert_success(&raw);
+    assert_eq!(stdout(&raw), "");
+
+    let as_json = apollo(config_dir.path())
+        .args(["app", "sample-app", "DEV", "default", "jkws.json", "--json"])
+        .output()
+        .unwrap();
+    assert_success(&as_json);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&as_json.stdout).unwrap(),
+        json!({
+            "app": "sample-app",
+            "env": "DEV",
+            "cluster": "default",
+            "namespace": "jkws.json",
+            "format": "json",
+            "rawContent": ""
+        })
+    );
+
+    // Filling it for the first time is an ordinary replacement whose old value is empty.
+    let output = apollo(config_dir.path())
+        .args([
+            "app",
+            "sample-app",
+            "DEV",
+            "default",
+            "jkws.json",
+            "--update",
+            "{\"X\":\"Y\"}",
+            "--show-values",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert!(stderr(&output).contains(
+        r#"oldValue: ""
+newValue: "{\n  \"X\": \"Y\"\n}"
+"#
+    ));
+    assert!(stdout(&output).contains("result: updated"));
+    server.verify().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hidden_json_namespace_rejects_reads_and_replacement() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+    let namespace_path = "/apps/sample-app/envs/DEV/clusters/default/namespaces";
+    let mut hidden = namespace_body("old");
+    hidden[1]["isConfigHidden"] = json!(true);
+    hidden[1]["items"] = json!([]);
+
+    Mock::given(method("GET"))
+        .and(path(format!("{namespace_path}/jkws.json")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&hidden[1]))
+        .expect(3)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(namespace_path))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&hidden))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    for flags in [
+        &[][..],
+        &["--meta"],
+        &["--json"],
+        &["--update", "{}", "--yes"],
+    ] {
+        let output = apollo(config_dir.path())
+            .args(["app", "sample-app", "DEV", "default", "jkws.json"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{flags:?}");
+        assert!(stderr(&output).contains("configuration is hidden"));
+        assert!(output.stdout.is_empty());
+    }
+    server.verify().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn namespace_update_replaces_invalid_json_and_previews_its_raw_text() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+    let namespace_path = "/apps/sample-app/envs/DEV/clusters/default/namespaces";
+    let formatted = "{\n  \"X\": \"Y\"\n}";
+    Mock::given(method("GET"))
+        .and(path(namespace_path))
+        .respond_with(SequenceResponder {
+            responses: Mutex::new(VecDeque::from([
+                ResponseTemplate::new(200)
+                    .set_body_json(namespace_body_with_json_content("{not json")),
+                ResponseTemplate::new(200)
+                    .set_body_json(namespace_body_with_json_content(formatted)),
+            ])),
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{namespace_path}/jkws.json/items")))
+        .and(body_json(json!({
+            "configText": formatted,
+            "namespaceId": 8589,
+            "format": "json"
+        })))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    // Stored text that is not valid JSON cannot be rendered, but replacing it is how it gets
+    // fixed; the preview shows the stored text as-is.
+    let output = apollo(config_dir.path())
+        .args([
+            "app",
+            "sample-app",
+            "DEV",
+            "default",
+            "jkws.json",
+            "--update",
+            "{\"X\":\"Y\"}",
+            "--show-values",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert!(stderr(&output).contains(
+        r#"oldValue: "{not json"
+newValue: "{\n  \"X\": \"Y\"\n}"
+"#
+    ));
+    assert!(stdout(&output).contains("result: updated"));
+    server.verify().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn namespace_update_rejects_json_namespace_without_a_content_item() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+    let namespace_path = "/apps/sample-app/envs/DEV/clusters/default/namespaces";
+    let mut misplaced = namespace_body_with_json_content("{}");
+    misplaced[1]["items"][0]["item"]["key"] = json!("config");
+    misplaced[1]["items"].as_array_mut().unwrap().push(json!({
+        "item": {
+            "id": 51038, "namespaceId": 8589, "key": "other", "value": "x",
+            "comment": null, "lineNum": 2, "type": 0
+        }
+    }));
+    Mock::given(method("GET"))
+        .and(path(namespace_path))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&misplaced))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    // Several items with none identifiable as the content stay a structural error, like reads.
+    let output = apollo(config_dir.path())
+        .args([
+            "app",
+            "sample-app",
+            "DEV",
+            "default",
+            "jkws.json",
+            "--update",
+            "{\"X\":\"Y\"}",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("must contain a content item"));
+    server.verify().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn set_rejects_json_namespace() {
     let server = MockServer::start().await;
     let config_dir = TempDir::new().unwrap();

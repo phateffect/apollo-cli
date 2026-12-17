@@ -218,13 +218,26 @@ pub enum NamespaceContent {
 
 pub fn namespace_content_value(namespace: &Namespace) -> Result<NamespaceContent> {
     if is_json(namespace) {
-        let stored = json_item(namespace)?;
+        let stored = json_item(namespace)?.unwrap_or_default();
         return match serde_json::from_str::<Value>(stored) {
             Ok(value @ Value::Object(_)) => Ok(NamespaceContent::Object(value)),
             Ok(_) | Err(_) => Ok(NamespaceContent::Text(stored.to_owned())),
         };
     }
     Ok(NamespaceContent::Text(namespace_content(namespace)?))
+}
+
+/// The content that `--update` overwrites, for previews only: the default rendering when the stored
+/// text renders, and otherwise the stored text as-is, so that content which cannot be rendered
+/// can still be replaced.
+pub fn namespace_content_to_replace(namespace: &Namespace) -> Result<String> {
+    if !is_json(namespace) {
+        return namespace_content(namespace);
+    }
+    let Some(stored) = json_item(namespace)? else {
+        return Ok(String::new());
+    };
+    Ok(format_json(stored).map_or_else(|_| stored.to_owned(), |rendered| format!("{rendered}\n")))
 }
 
 fn is_json(namespace: &Namespace) -> bool {
@@ -240,7 +253,9 @@ fn render_view<T: Serialize + ?Sized>(template: &str, data: &T) -> Result<String
 }
 
 fn json(namespace: &Namespace) -> Result<String> {
-    let stored = json_item(namespace)?;
+    let Some(stored) = json_item(namespace)? else {
+        return Ok(String::new());
+    };
     let rendered = format_json(stored).with_context(|| {
         format!(
             "namespace `{}` contains invalid JSON",
@@ -251,12 +266,22 @@ fn json(namespace: &Namespace) -> Result<String> {
 }
 
 /// The stored value of a JSON namespace's content item: the item keyed `content`, or the only item.
-fn json_item(namespace: &Namespace) -> Result<&str> {
+/// A namespace without items stores no content yet and yields `None`.
+fn json_item(namespace: &Namespace) -> Result<Option<&str>> {
+    anyhow::ensure!(
+        !namespace.config_hidden,
+        "namespace `{}` configuration is hidden",
+        namespace.base_info.namespace_name
+    );
+
     let items = namespace
         .items
         .iter()
         .filter(|entry| !entry.deleted)
         .collect::<Vec<_>>();
+    if items.is_empty() {
+        return Ok(None);
+    }
     let entry = items
         .iter()
         .find(|entry| entry.item.key == "content")
@@ -273,7 +298,7 @@ fn json_item(namespace: &Namespace) -> Result<&str> {
                 namespace.base_info.namespace_name
             )
         })?;
-    Ok(entry.item.value.as_deref().unwrap_or_default())
+    Ok(Some(entry.item.value.as_deref().unwrap_or_default()))
 }
 
 pub fn format_json(content: &str) -> Result<String> {
