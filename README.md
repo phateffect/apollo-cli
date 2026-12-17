@@ -1,6 +1,6 @@
 # apollo
 
-用于操作 Apollo 配置中心的 Rust CLI。支持登录、搜索 app、逐级浏览环境与 namespace，以及新增或修改配置项。
+用于操作 Apollo 配置中心的 Rust CLI。支持登录、搜索 app、逐级浏览环境与 namespace、创建 cluster，以及新增或修改配置项。
 
 ## 开发环境
 
@@ -114,6 +114,18 @@ namespace 内容会根据 format 以适合阅读的形式展示：
 
 - `json` 和 `properties` 会格式化后输出；无效 JSON 会明确报错。尚未写入任何内容的空 JSON namespace 按空内容输出。
 - 其他格式以表格展示，仅支持读取。
+
+## 创建 cluster
+
+```sh
+# 在指定 app 和 environment 下创建 cluster
+apollo app postgrest BJU --create-cluster stats-taobao
+
+# 明确授权时跳过确认
+apollo app postgrest BJU --create-cluster stats-taobao --yes
+```
+
+默认先展示 app、environment 和待创建的 cluster，确认后发送创建请求。创建成功后会重新读取 app 导航树并核对结果；回读异常时以非零状态退出，不自动重试。
 
 ## 新增、修改与删除配置值
 

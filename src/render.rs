@@ -30,6 +30,15 @@ const STATUS_TEMPLATE: &str = concat!(
     "\n",
     "---",
 );
+const CREATE_CLUSTER_TEMPLATE: &str = concat!(
+    "---\n",
+    "app: {{ data.app }}\n",
+    "env: {{ data.env }}\n",
+    "cluster: {{ data.cluster }}\n",
+    "operation: create\n",
+    "{% if data.result %}result: {{ data.result }}\n{% endif %}",
+    "---",
+);
 const SET_TEMPLATE: &str = concat!(
     "---\n",
     "app: {{ data.app }}\n",
@@ -151,6 +160,10 @@ pub fn search(apps: &[App]) -> Result<String> {
 
 pub fn status<T: Serialize>(output: &T) -> Result<String> {
     render_view(STATUS_TEMPLATE, output)
+}
+
+pub fn create_cluster<T: Serialize>(output: &T) -> Result<String> {
+    render_view(CREATE_CLUSTER_TEMPLATE, output)
 }
 
 pub fn set<T: Serialize>(output: &T) -> Result<String> {
