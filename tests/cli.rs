@@ -1648,6 +1648,52 @@ newValue: "{\n  \"X\": \"Y\"\n}"
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hidden_json_namespace_rejects_reads_and_replacement() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+    let namespace_path = "/apps/sample-app/envs/DEV/clusters/default/namespaces";
+    let mut hidden = namespace_body("old");
+    hidden[1]["isConfigHidden"] = json!(true);
+    hidden[1]["items"] = json!([]);
+
+    Mock::given(method("GET"))
+        .and(path(format!("{namespace_path}/jkws.json")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&hidden[1]))
+        .expect(3)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(namespace_path))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&hidden))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    for flags in [
+        &[][..],
+        &["--meta"],
+        &["--json"],
+        &["--update", "{}", "--yes"],
+    ] {
+        let output = apollo(config_dir.path())
+            .args(["app", "sample-app", "DEV", "default", "jkws.json"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{flags:?}");
+        assert!(stderr(&output).contains("configuration is hidden"));
+        assert!(output.stdout.is_empty());
+    }
+    server.verify().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn namespace_update_replaces_invalid_json_and_previews_its_raw_text() {
     let server = MockServer::start().await;
     let config_dir = TempDir::new().unwrap();

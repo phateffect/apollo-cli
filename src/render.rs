@@ -268,6 +268,12 @@ fn json(namespace: &Namespace) -> Result<String> {
 /// The stored value of a JSON namespace's content item: the item keyed `content`, or the only item.
 /// A namespace without items stores no content yet and yields `None`.
 fn json_item(namespace: &Namespace) -> Result<Option<&str>> {
+    anyhow::ensure!(
+        !namespace.config_hidden,
+        "namespace `{}` configuration is hidden",
+        namespace.base_info.namespace_name
+    );
+
     let items = namespace
         .items
         .iter()
