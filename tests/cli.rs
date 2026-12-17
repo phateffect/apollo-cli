@@ -594,7 +594,7 @@ async fn app_tree_supports_human_and_json_output() {
     server.verify().await;
 }
 
-fn navtree_with_bju_clusters(clusters: &[&str]) -> Value {
+fn navtree_with_clusters(env: &str, clusters: &[&str]) -> Value {
     let clusters = clusters
         .iter()
         .map(|name| json!({"name": name}))
@@ -604,19 +604,30 @@ fn navtree_with_bju_clusters(clusters: &[&str]) -> Value {
         "entities": [{
             "code": 200,
             "message": "OK",
-            "body": {"env": "BJU", "clusters": clusters}
+            "body": {"env": env, "clusters": clusters}
         }]
     })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cluster_create_posts_and_verifies_read_back() {
+    for (env, portal_env) in [
+        ("BJU", "BJU"),
+        ("bju", "BJU"),
+        ("prod", "PRO"),
+        ("FWS", "FAT"),
+    ] {
+        assert_cluster_creation(env, portal_env).await;
+    }
+}
+
+async fn assert_cluster_creation(env: &str, portal_env: &str) {
     let server = MockServer::start().await;
     let config_dir = TempDir::new().unwrap();
     configure(config_dir.path(), &server.uri());
 
     Mock::given(method("POST"))
-        .and(path("/apps/postgrest/envs/BJU/clusters"))
+        .and(path(format!("/apps/postgrest/envs/{env}/clusters")))
         .and(header("cookie", "JSESSIONID=cli-session-token"))
         .and(body_json(
             json!({"name": "stats-taobao", "appId": "postgrest"}),
@@ -629,28 +640,26 @@ async fn cluster_create_posts_and_verifies_read_back() {
         .and(path("/apps/postgrest/navtree"))
         .and(header("cookie", "JSESSIONID=cli-session-token"))
         .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(navtree_with_bju_clusters(&["default", "stats-taobao"])),
+            ResponseTemplate::new(200).set_body_json(navtree_with_clusters(
+                portal_env,
+                &["default", "stats-taobao"],
+            )),
         )
         .expect(1)
         .mount(&server)
         .await;
 
     let output = apollo(config_dir.path())
-        .args([
-            "app",
-            "postgrest",
-            "BJU",
-            "--create-cluster",
-            "stats-taobao",
-        ])
+        .args(["app", "postgrest", env, "--create-cluster", "stats-taobao"])
         .write_stdin("yes\n")
         .output()
         .unwrap();
     assert_success(&output);
     assert_eq!(
         stdout(&output),
-        "---\napp: postgrest\nenv: BJU\ncluster: stats-taobao\noperation: create\nresult: created\n---\n"
+        format!(
+            "---\napp: postgrest\nenv: {env}\ncluster: stats-taobao\noperation: create\nresult: created\n---\n"
+        )
     );
     assert!(stderr(&output).contains("Apply this change?"));
     server.verify().await;
@@ -748,7 +757,7 @@ async fn cluster_create_does_not_retry_when_read_back_is_missing() {
     Mock::given(method("GET"))
         .and(path("/apps/postgrest/navtree"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(navtree_with_bju_clusters(&["default"])),
+            ResponseTemplate::new(200).set_body_json(navtree_with_clusters("BJU", &["default"])),
         )
         .expect(1)
         .mount(&server)

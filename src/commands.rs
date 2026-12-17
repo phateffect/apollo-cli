@@ -412,8 +412,15 @@ async fn create_cluster(
         .create_cluster(&arguments.app_id, env, cluster)
         .await?;
     let environments = client.nav_tree(&arguments.app_id).await?;
+    // Portal resolves these aliases in Env.valueOf before creating the cluster.
+    let normalized = env.trim().to_uppercase();
+    let portal_env = match normalized.as_str() {
+        "PROD" => "PRO",
+        "FWS" => "FAT",
+        name => name,
+    };
     let created = environments.iter().any(|environment| {
-        environment.env == env
+        environment.env.eq_ignore_ascii_case(portal_env)
             && environment
                 .clusters
                 .iter()
