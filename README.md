@@ -112,7 +112,7 @@ apollo app APP_ID DEV default application --json
 
 namespace 内容会根据 format 以适合阅读的形式展示：
 
-- `json` 和 `properties` 会格式化后输出；无效 JSON 会明确报错。
+- `json` 和 `properties` 会格式化后输出；无效 JSON 会明确报错。尚未写入任何内容的空 JSON namespace 按空内容输出。
 - 其他格式以表格展示，仅支持读取。
 
 ## 新增、修改与删除配置值
@@ -140,7 +140,7 @@ apollo app APP_ID DEV default application --delete dsn
 apollo app APP_ID DEV default application --delete dsn --yes
 ```
 
-`--set`、`--set-file` 和 `--delete` 仅支持 properties。`--update`、`--update-file` 支持 properties 和 json；properties 原样发送，JSON 在发送前解析并格式化。文件输入按 UTF-8 原样读取。所有配置写操作都会重新读取目标 namespace 并核对结果，异常时不自动重试。
+`--set`、`--set-file` 和 `--delete` 仅支持 properties。`--update`、`--update-file` 支持 properties 和 json；properties 原样发送，JSON 在发送前解析并格式化。文件输入按 UTF-8 原样读取。目标 JSON namespace 尚无内容或现有内容不是合法 JSON 时同样可以全量替换，可用于为新建集群预填充配置。所有配置写操作都会重新读取目标 namespace 并核对结果，异常时不自动重试。
 
 写操作的确认预览、取消结果和完成结果均使用 frontmatter 展示目标、操作类型及 `result`。配置值默认显示为 `redacted`；仅在内容不敏感且确实需要时使用 `--show-values` 显示字符串形式的 `oldValue` 和 `newValue`。
 

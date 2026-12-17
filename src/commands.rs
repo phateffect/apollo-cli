@@ -490,7 +490,7 @@ async fn update_namespace(client: &ApolloClient, arguments: &AppArgs, content: &
     let namespaces = client.namespaces(&arguments.app_id, env, cluster).await?;
     let namespace = find_namespace(&namespaces, namespace)?;
     let format = namespace.format.as_deref().unwrap_or_default();
-    let old_content = crate::render::namespace_content(namespace)?;
+    let old_content = crate::render::namespace_content_to_replace(namespace)?;
     let normalized = if format.eq_ignore_ascii_case("properties") {
         content.to_owned()
     } else if format.eq_ignore_ascii_case("json") {
