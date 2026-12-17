@@ -81,7 +81,7 @@ pub struct KeyValue {
 #[derive(Debug, Args)]
 #[command(group(
     ArgGroup::new("mutation")
-        .args(["set", "set_file", "update", "update_file", "delete", "release"])
+        .args(["set", "set_file", "update", "update_file", "delete", "release", "create_cluster"])
         .multiple(false)
 ))]
 #[command(group(
@@ -92,12 +92,20 @@ pub struct KeyValue {
 pub struct AppArgs {
     #[arg(value_name = "APP_ID")]
     pub app_id: String,
-    #[arg(value_name = "ENV", requires = "cluster")]
+    #[arg(value_name = "ENV")]
     pub env: Option<String>,
     #[arg(value_name = "CLUSTER")]
     pub cluster: Option<String>,
     #[arg(value_name = "NAMESPACE", requires = "cluster")]
     pub namespace: Option<String>,
+    #[arg(
+        long,
+        value_name = "CLUSTER_NAME",
+        help = "Create a cluster in this environment",
+        requires = "env",
+        conflicts_with_all = ["cluster", "namespace", "list", "meta", "json"]
+    )]
+    pub create_cluster: Option<String>,
     #[arg(
         long,
         help = "Explicitly list environments or namespaces",

@@ -83,6 +83,7 @@ async fn direct(arguments: Vec<OsString>) -> Result<()> {
         env: positional.next(),
         cluster: positional.next(),
         namespace: positional.next(),
+        create_cluster: None,
         list: false,
         meta,
         set: None,
@@ -168,6 +169,14 @@ struct NamespaceContentOutput<'a> {
     /// Plain text; present whenever `content` is absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     raw_content: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CreateClusterOutput<'a> {
+    app: &'a str,
+    env: &'a str,
+    cluster: &'a str,
+    result: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -293,7 +302,18 @@ async fn app(arguments: AppArgs) -> Result<()> {
     if matches!(arguments.title.as_deref(), Some("")) {
         bail!("title cannot be empty");
     }
+    if matches!(arguments.create_cluster.as_deref(), Some("")) {
+        bail!("CLUSTER_NAME cannot be empty");
+    }
+    if arguments.env.is_some() && arguments.cluster.is_none() && arguments.create_cluster.is_none()
+    {
+        bail!("CLUSTER is required unless --create-cluster is used");
+    }
     let client = configured_client()?;
+    if let Some(cluster_name) = arguments.create_cluster.as_deref() {
+        let env = arguments.env.as_deref().context("ENV is required")?;
+        return create_cluster(&client, &arguments, env, cluster_name).await;
+    }
     match (
         arguments.env.as_deref(),
         arguments.cluster.as_deref(),
@@ -368,6 +388,44 @@ fn configured_client() -> Result<ApolloClient> {
         .as_ref()
         .ok_or(ApolloError::NotAuthenticated)?;
     client.with_session(session)
+}
+
+async fn create_cluster(
+    client: &ApolloClient,
+    arguments: &AppArgs,
+    env: &str,
+    cluster: &str,
+) -> Result<()> {
+    let mut view = CreateClusterOutput {
+        app: &arguments.app_id,
+        env,
+        cluster,
+        result: None,
+    };
+    output::create_cluster_preview(&view)?;
+    if !arguments.yes && !prompt::confirm("Apply this change?")? {
+        view.result = Some("aborted".to_owned());
+        return output::create_cluster(&view);
+    }
+
+    client
+        .create_cluster(&arguments.app_id, env, cluster)
+        .await?;
+    let environments = client.nav_tree(&arguments.app_id).await?;
+    let created = environments.iter().any(|environment| {
+        environment.env == env
+            && environment
+                .clusters
+                .iter()
+                .any(|candidate| candidate.name == cluster)
+    });
+    if !created {
+        bail!(
+            "the cluster creation response succeeded, but the cluster was missing on read-back; not retrying"
+        );
+    }
+    view.result = Some("created".to_owned());
+    output::create_cluster(&view)
 }
 
 async fn list_items(

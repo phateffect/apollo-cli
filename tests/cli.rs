@@ -594,6 +594,183 @@ async fn app_tree_supports_human_and_json_output() {
     server.verify().await;
 }
 
+fn navtree_with_bju_clusters(clusters: &[&str]) -> Value {
+    let clusters = clusters
+        .iter()
+        .map(|name| json!({"name": name}))
+        .collect::<Vec<_>>();
+    json!({
+        "code": 200,
+        "entities": [{
+            "code": 200,
+            "message": "OK",
+            "body": {"env": "BJU", "clusters": clusters}
+        }]
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cluster_create_posts_and_verifies_read_back() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+
+    Mock::given(method("POST"))
+        .and(path("/apps/postgrest/envs/BJU/clusters"))
+        .and(header("cookie", "JSESSIONID=cli-session-token"))
+        .and(body_json(
+            json!({"name": "stats-taobao", "appId": "postgrest"}),
+        ))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/apps/postgrest/navtree"))
+        .and(header("cookie", "JSESSIONID=cli-session-token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(navtree_with_bju_clusters(&["default", "stats-taobao"])),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = apollo(config_dir.path())
+        .args([
+            "app",
+            "postgrest",
+            "BJU",
+            "--create-cluster",
+            "stats-taobao",
+        ])
+        .write_stdin("yes\n")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert_eq!(
+        stdout(&output),
+        "---\napp: postgrest\nenv: BJU\ncluster: stats-taobao\noperation: create\nresult: created\n---\n"
+    );
+    assert!(stderr(&output).contains("Apply this change?"));
+    server.verify().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cluster_create_declined_confirmation_never_writes() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+
+    Mock::given(method("POST"))
+        .and(path("/apps/postgrest/envs/BJU/clusters"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/apps/postgrest/navtree"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let output = apollo(config_dir.path())
+        .args([
+            "app",
+            "postgrest",
+            "BJU",
+            "--create-cluster",
+            "stats-taobao",
+        ])
+        .write_stdin("no\n")
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert_eq!(
+        stdout(&output),
+        "---\napp: postgrest\nenv: BJU\ncluster: stats-taobao\noperation: create\nresult: aborted\n---\n"
+    );
+    assert!(stderr(&output).contains("Apply this change?"));
+    assert!(server.received_requests().await.unwrap().is_empty());
+    server.verify().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cluster_create_surfaces_server_error_without_reading_back() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+
+    Mock::given(method("POST"))
+        .and(path("/apps/postgrest/envs/BJU/clusters"))
+        .respond_with(ResponseTemplate::new(422).set_body_string("cluster already exists"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/apps/postgrest/navtree"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let output = apollo(config_dir.path())
+        .args([
+            "app",
+            "postgrest",
+            "BJU",
+            "--create-cluster",
+            "stats-taobao",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("cluster already exists"));
+    assert!(!stderr(&output).contains("Apply this change?"));
+    server.verify().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cluster_create_does_not_retry_when_read_back_is_missing() {
+    let server = MockServer::start().await;
+    let config_dir = TempDir::new().unwrap();
+    configure(config_dir.path(), &server.uri());
+
+    Mock::given(method("POST"))
+        .and(path("/apps/postgrest/envs/BJU/clusters"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/apps/postgrest/navtree"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(navtree_with_bju_clusters(&["default"])),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = apollo(config_dir.path())
+        .args([
+            "app",
+            "postgrest",
+            "BJU",
+            "--create-cluster",
+            "stats-taobao",
+            "--yes",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("missing on read-back; not retrying"));
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    server.verify().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn app_lists_namespaces_and_reads_one_by_its_full_name() {
     let server = MockServer::start().await;
@@ -1901,6 +2078,13 @@ fn app_arguments_reject_incomplete_paths_and_invalid_writes() {
         .unwrap();
     assert!(!empty_title.status.success());
     assert!(stderr(&empty_title).contains("title cannot be empty"));
+
+    let empty_cluster_name = apollo(Path::new("unused"))
+        .args(["app", "postgrest", "BJU", "--create-cluster", "", "--yes"])
+        .output()
+        .unwrap();
+    assert!(!empty_cluster_name.status.success());
+    assert!(stderr(&empty_cluster_name).contains("CLUSTER_NAME cannot be empty"));
 
     let title_without_release = apollo(Path::new("unused"))
         .args([

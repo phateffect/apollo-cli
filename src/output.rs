@@ -21,6 +21,17 @@ pub fn status<T: Serialize>(output: &T) -> Result<()> {
     write(&render::status(output)?)
 }
 
+pub fn create_cluster<T: Serialize>(output: &T) -> Result<()> {
+    write(&render::create_cluster(output)?)
+}
+
+pub fn create_cluster_preview<T: Serialize>(output: &T) -> Result<()> {
+    io::stderr()
+        .lock()
+        .write_all(render::create_cluster(output)?.as_bytes())?;
+    Ok(())
+}
+
 pub fn set<T: Serialize>(output: &T) -> Result<()> {
     write(&render::set(output)?)
 }

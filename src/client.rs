@@ -31,6 +31,13 @@ struct SigninForm<'a> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct CreateCluster<'a> {
+    name: &'a str,
+    app_id: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct CreateItem<'a> {
     table_view_oper_type: &'static str,
     key: &'a str,
@@ -360,6 +367,15 @@ impl ApolloClient {
             .json(item);
         self.send_checked(request, "update configuration item")
             .await?;
+        Ok(())
+    }
+
+    pub async fn create_cluster(&self, app_id: &str, env: &str, name: &str) -> Result<()> {
+        let request = self
+            .http
+            .post(self.endpoint(&["apps", app_id, "envs", env, "clusters"])?)
+            .json(&CreateCluster { name, app_id });
+        self.send_checked(request, "create cluster").await?;
         Ok(())
     }
 
